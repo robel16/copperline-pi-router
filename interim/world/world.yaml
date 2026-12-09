@@ -1,0 +1,265 @@
+id: software/robel-copperline-router
+version: 1.0.6
+domain: software
+title: Copperline Pi Router Platform
+components:
+- id: pi-runners
+  use: software/task-runner@1.0.0
+  title: Pi Coding Agent & Sub-Task Runners
+  layout:
+    col: 0
+    row: 0
+  props:
+    processes: 4
+    tasks_per_min: 6
+    input_tokens: 12000
+    output_tokens: 800
+    cached_share_bp: 7000
+    floor_share_bp: 3000
+- id: pi-router
+  use: software/model-router@1.0.0
+  title: Pi Model Router Plugin
+  layout:
+    col: 1
+    row: 0
+  props:
+    premium_model: gemini-2.5-pro
+    standard_model: gemini-2.5-flash
+    economy_model: nemotron-3.5-lightning:free
+    floor_paths:
+    - payments
+    - auth
+    floor_tier: 3
+    default_tier: 1
+    plan_rpm: 60
+    processes: 4
+    budget_scope: shared
+    fallback_respects_floor: true
+    policy_field: floor
+- id: llm-gateway
+  use: software/llm-provider@1.0.0
+  title: OpenRouter & Gemini Gateway
+  layout:
+    col: 2
+    row: 0
+  props:
+    premium_model: gemini-2.5-pro
+    economy_model: nemotron-3.5-lightning:free
+    premium_price: 125
+    economy_price: 15
+    cached_price_bp: 1000
+    output_price_multiple: 5
+    api_version: v1
+- id: cost-meter
+  use: software/usage-meter@1.0.0
+  title: Cost & Usage Meter
+  layout:
+    col: 3
+    row: 0
+  props:
+    cached_field: cached_tokens
+    cached_price_bp: 1000
+    output_price_multiple: 5
+    daily_budget_minor: 5000
+- id: trace-log
+  use: builtin/audit_log@1
+  title: Decision Traces (JSONL)
+  layout:
+    col: 2
+    row: 1
+  props:
+    ports:
+    - id: in
+      direction: in
+    team: platform
+    label: TRACES
+- id: router-runbook
+  use: builtin/knowledge_base@1
+  title: Router Runbook & CI Docs
+  layout:
+    col: 0
+    row: 1
+  props:
+    ports:
+    - id: in
+      direction: in
+    team: tooling
+    label: RUNBOOK
+    docs:
+    - id: kb-routing
+      title: Copperline Pi Router Guide
+      owner: tooling
+      status: current
+      updated: '2026-12-08'
+      lines:
+      - Sensitive paths payments/ and auth/ require tier 3 (gemini-2.5-pro).
+      - Free-tier models enforce tight global RPM caps.
+- id: routing-queue
+  use: builtin/queue@1
+  title: Routing Dispatch Queue
+  layout:
+    col: 1
+    row: 1
+  props:
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    team: platform
+    label: QUEUE
+- id: dispatch-worker
+  use: builtin/worker@1
+  title: Router Dispatch Worker
+  layout:
+    col: 2
+    row: 2
+  props:
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    team: platform
+    label: DISPATCH
+    source: routing-queue
+    target: provider-api
+    batch_per_min: 30
+- id: policy-gate
+  use: builtin/gate@1
+  title: Policy Floor Gate
+  layout:
+    col: 1
+    row: 2
+  props:
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    team: tooling
+    label: POLICY GATE
+    target: dispatch-worker
+    engaged: 1
+    holds:
+      source:
+      - payments
+      - auth
+- id: usage-worker
+  use: builtin/worker@1
+  title: Usage Accounting Worker
+  layout:
+    col: 3
+    row: 1
+  props:
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    team: data
+    label: USAGE WORKER
+    source: usage-outbox
+    target: provider-api
+    batch_per_min: 30
+- id: provider-api
+  use: builtin/external_api@1
+  title: OpenRouter Free/Paid Endpoint
+  layout:
+    col: 4
+    row: 1
+  props:
+    ports:
+    - id: in
+      direction: in
+    team: platform
+    label: PROVIDER API
+    key_version: 1
+- id: router-plugin-svc
+  use: builtin/service@1
+  title: Pi Extension Hook Service
+  layout:
+    col: 1
+    row: 3
+  props:
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    team: tooling
+    label: HOOK SVC
+- id: usage-outbox
+  use: builtin/outbox@1
+  title: Usage Events Outbox
+  layout:
+    col: 2
+    row: 3
+  props:
+    ports:
+    - id: in
+      direction: in
+    - id: out
+      direction: out
+    team: data
+    label: USAGE OUTBOX
+    rate_per_min: 6
+    max_attempts: 3
+    retry_after_min: 1
+    backoff: linear
+connectors:
+- id: c-run-router
+  from: pi-runners.tasks_out
+  to: pi-router.tasks_in
+  kind: query
+- id: c-router-run
+  from: pi-router.results_out
+  to: pi-runners.results_in
+  kind: query
+- id: c-router-gw
+  from: pi-router.requests_out
+  to: llm-gateway.requests_in
+  kind: query
+- id: c-gw-router
+  from: llm-gateway.responses_out
+  to: pi-router.responses_in
+  kind: query
+- id: c-gw-meter
+  from: llm-gateway.usage_out
+  to: cost-meter.usage_in
+  kind: stream
+- id: c-q-dispatch
+  from: routing-queue.out
+  to: dispatch-worker.in
+  kind: stream
+  protocol: kafka
+- id: c-gate-dispatch
+  from: policy-gate.out
+  to: dispatch-worker.in
+  kind: query
+  protocol: grpc
+- id: c-dispatch-api
+  from: dispatch-worker.out
+  to: provider-api.in
+  kind: query
+  protocol: rest
+- id: c-usage-api
+  from: usage-worker.out
+  to: provider-api.in
+  kind: query
+  protocol: rest
+- id: c-svc-q
+  from: router-plugin-svc.out
+  to: routing-queue.in
+  kind: stream
+  protocol: kafka
+- id: c-svc-outbox
+  from: router-plugin-svc.out
+  to: usage-outbox.in
+  kind: stream
+  protocol: kafka
+- id: c-outbox-usage
+  from: usage-outbox.out
+  to: usage-worker.in
+  kind: stream
+  protocol: kafka

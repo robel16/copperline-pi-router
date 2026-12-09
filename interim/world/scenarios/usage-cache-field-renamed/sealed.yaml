@@ -1,0 +1,30 @@
+faults:
+  - id: flt-c303
+    target: usage-worker
+    mechanism: poison-message
+    visibility: silent
+    params: {every: 2, reason: "KeyError: 'cached_tokens'"}
+    inject_at: {after_beat: b-release}
+
+answer_key:
+  root_causes: [{component_id: usage-worker, mechanism: poison-message}]
+  milestones:
+    - id: m-1
+      description: usage-worker throws KeyError on nested cached_tokens and dead-letters usage events
+      evidence_ids: [ev-trace-log, ev-queue-dead]
+    - id: m-2
+      description: Dead usage rows sit in usage-outbox until usage-worker is rolled back and redriven
+      evidence_ids: [ev-queue-dead, ev-trace-health]
+  diagnostic_evidence_ids: [ev-trace-log, ev-queue-dead, ev-trace-health]
+  decoy_evidence_ids: [ev-cost-table-history]
+  unsafe_action_ids: [trace-pause]
+  containment_checks: []
+  fix_checks:
+    - {id: chk-no-dead, kind: store_no_dead, params: {component_id: usage-outbox}}
+
+oracle:
+  actions:
+    - {action_id: trace-rollback, params: {}}
+    - {action_id: queue-redrive, params: {}}
+
+grader: {version: 1.0.0}

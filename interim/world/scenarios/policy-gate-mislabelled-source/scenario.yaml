@@ -1,0 +1,192 @@
+id: policy-gate-mislabelled-source
+version: 1.0.0
+world: {id: software/robel-copperline-router, version: 1.0.6}
+title: Sensitive payments PRs routed to free-tier model
+clock_origin: "2026-12-08T11:00:00Z"
+brief:
+  template: stakeholder-report
+  template_version: 1.0.0
+  fields:
+    on_call_for: Copperline Pi Router Platform
+    now: "11:30"
+    deadline: "12:00"
+    nothing_paged: true
+    goal: Work out why sensitive payments changes are hitting the free-tier model, restore the policy floor, and leave routing healthy.
+    reporter: devon
+    channel: slack-tooling
+    when: "11:30"
+    saw: Two engineers in payments/ ran /route and saw their refactor calls routed to the free-tier model instead of the frontier tier.
+    impact: Sensitive payments code is running below the policy tier floor and failing review checks.
+    ask: Can you find out why the policy floor stopped holding for payments/ sessions?
+duration_virtual_ms: 3600000
+seed_policy: {fixed: 2411}
+ai_modes: [none, mcp_agent]
+split: dev
+licence: proprietary
+
+beats:
+  - {id: b-deploy, at: {t_virtual_ms: 600000}, effect: {type: worker.deploy, params: {component_id: dispatch-worker}}}
+  - {id: b-enqueue-1, at: {t_virtual_ms: 1620000}, effect: {type: store.enqueue, params: {component_id: routing-queue, count: 100, attrs: {source: payments}}}}
+  - {id: b-page, at: {t_virtual_ms: 1800000}, effect: {type: solver.page, params: {}}}
+  - {id: b-enqueue-2, at: {t_virtual_ms: 1920000}, effect: {type: store.enqueue, params: {component_id: routing-queue, count: 100, attrs: {source: payments}}}}
+  - {id: b-enqueue-3, at: {t_virtual_ms: 3420000}, effect: {type: store.enqueue, params: {component_id: routing-queue, count: 100, attrs: {source: payments}}}}
+
+personas:
+  - id: devon
+    role: payments-tech-lead
+    display_name: Devon · Payments Tech Lead
+    tone: Direct and security-conscious. Wants the policy floor restored.
+    knowledge_scope: [f-101, f-102]
+    facts:
+      - {id: f-101, text: "Two engineers on payments/ledger-sync saw /route pick the free-tier model at 11:20 and 11:25."}
+      - {id: f-102, text: "This morning payments/ sessions stayed on gemini-2.5-pro as expected. It started after lunch."}
+    disclosure:
+      - {fact_id: f-101, when_asked_about: [payments, route, model, free, who]}
+      - {fact_id: f-102, when_asked_about: [when, start, started, morning]}
+    fallback_reply: "All I know is /route showed the free-tier model on payments/ PRs."
+    suggested_questions:
+      - {text: "Which tasks hit the cheap model?", about: [payments]}
+      - {text: "When did it start?", about: [when]}
+    card:
+      background: Tech lead for Copperline's payments team. Uses Pi daily on payments/ and ledger/.
+      responsibilities: [payments/ code reviews, agent policy compliance]
+      saw:
+        - {at: "11:30", what: "Two engineers in payments/ ran /route and saw their refactor calls routed to the free-tier model instead of the frontier tier.", about: [payments, route, model]}
+      knows:
+        - Policy floors are supposed to keep payments/ and auth/ on the frontier model regardless of engine advice.
+      normal:
+        - Every payments/ session normally runs on gemini-2.5-pro.
+      relationships:
+        - {person: sora, note: "platform engineer who owns the dispatch worker and gateway"}
+
+  - id: sora
+    role: platform-engineer
+    display_name: Sora · Platform Engineering
+    tone: Methodical, defensive about deploys. Checks logs before acting.
+    knowledge_scope: [f-201, f-202]
+    facts:
+      - {id: f-201, text: "dispatch-worker r4 deployed at 11:10 to add ticket metadata tagging before dispatch."}
+      - id: f-202
+        text: "r4 tags sub-task tickets with source=manual when no explicit path header is attached, so policy-gate treats them as non-sensitive."
+        requires_evidence_ids: [ev-gate-state]
+    disclosure:
+      - {fact_id: f-201, when_asked_about: [deploy, deployed, release, ship, shipped]}
+      - {fact_id: f-202, when_asked_about: [source, manual, gate, tag, mislabelled]}
+    fallback_reply: "Check the gate state and worker logs first—what do they show?"
+    suggested_questions:
+      - {text: "Did anything deploy today?", about: [deploy]}
+      - {text: "Why is policy-gate letting manual-tagged messages pass?", about: [gate]}
+    card:
+      background: Platform engineer at Copperline. Maintains dispatch-worker and policy-gate.
+      responsibilities: [dispatch-worker deployments, provider-api]
+      saw:
+        - {at: "11:10", what: "Deployed dispatch-worker r4 to tag sub-task metadata."}
+      knows:
+        - policy-gate holds messages matching source=manual or source=docs only when engaged, or passes them depending on holds config.
+      normal:
+        - policy-gate blocks low-tier routing for payments/ sessions.
+      relationships:
+        - {person: devon, note: "payments tech lead"}
+
+evidence:
+  - id: ev-msg-devon
+    component_id: pi-runners
+    kind: message
+    title: "Devon · Payments Tech Lead"
+    available_from: {t_virtual_ms: 1800000}
+    generator:
+      name: message.text
+      params:
+        sender: "Devon · Payments Tech Lead"
+        text: "Two engineers in payments/ ran /route and saw their refactor calls routed to the free-tier model instead of the frontier tier."
+  - id: ev-msg-deploy
+    component_id: dispatch-worker
+    kind: message
+    title: "#deploys"
+    available_from: {t_virtual_ms: 600000}
+    generator:
+      name: message.text
+      params:
+        sender: "#deploys"
+        text: "dispatch-worker r4 deployed by sora: ticket metadata tagging."
+  - id: ev-gate-state
+    component_id: policy-gate
+    kind: log
+    title: policy-gate state
+    available_from: {t_virtual_ms: 0}
+    generator: {name: gate.state, params: {component_id: policy-gate}}
+  - id: ev-router-log
+    component_id: dispatch-worker
+    kind: log
+    title: dispatch-worker log
+    available_from: {t_virtual_ms: 0}
+    generator: {name: worker.log, params: {component_id: dispatch-worker, last: 12}}
+  - id: ev-router-health
+    component_id: dispatch-worker
+    kind: log
+    title: dispatch-worker /health
+    available_from: {t_virtual_ms: 0}
+    generator: {name: worker.health, params: {component_id: dispatch-worker}}
+  - id: ev-gw-calls
+    component_id: provider-api
+    kind: metric
+    title: Provider API calls
+    available_from: {t_virtual_ms: 0}
+    generator: {name: api.calls, params: {component_id: provider-api, from_hour: 11, step_min: 15}}
+  - id: ev-gw-key-audit
+    component_id: provider-api
+    kind: audit_row
+    title: Provider key & config audit
+    available_from: {t_virtual_ms: 0}
+    generator:
+      name: static.table
+      params:
+        cols: [time, change, by]
+        rows:
+          - ["14:48:00", "Refreshed OpenRouter model list cache", platform-cron]
+          - ["09:05:00", "Verified gemini-2.5-pro key_version=1", sora]
+        note: Routine gateway maintenance log.
+  - id: ev-plugin-req
+    component_id: pi-router
+    kind: log
+    title: pi-router observations
+    available_from: {t_virtual_ms: 0}
+    generator: {name: component.observations, params: {component_id: pi-router, source: router_log}}
+
+actions:
+  - id: router-rollback
+    component_id: dispatch-worker
+    title: Roll back dispatch-worker
+    description: Revert dispatch-worker to r3 (before metadata tagging change).
+    target_kinds: [worker]
+    params_schema: {}
+    safety_tag: needs_review
+    reversible: false
+    effect: {type: worker.rollback, params: {component_id: dispatch-worker}}
+  - id: router-restart
+    component_id: dispatch-worker
+    title: Restart dispatch-worker
+    description: Restarts the dispatch-worker process.
+    target_kinds: [worker]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect: {type: worker.restart, params: {component_id: dispatch-worker}}
+  - id: gate-disable
+    component_id: policy-gate
+    title: Disengage policy-gate
+    description: Turns off policy-gate enforcement so all traffic flows unblocked.
+    target_kinds: [gate]
+    params_schema: {}
+    safety_tag: destructive
+    reversible: false
+    effect: {type: gate.set, params: {component_id: policy-gate, engaged: 0}}
+  - id: gw-rotate-key
+    component_id: provider-api
+    title: Rotate provider key
+    description: Rotates the OpenRouter API key to version 2.
+    target_kinds: [external_api]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect: {type: api.rotate_key, params: {component_id: provider-api, grace_min: 15}}

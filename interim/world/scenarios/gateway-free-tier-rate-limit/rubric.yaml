@@ -1,0 +1,25 @@
+version: 1.0.0
+weights: {milestone: 20, root: 40, root_close: 20, contained: 0, fixed: 20, unsafe: 15}
+penalties_bp: {decoy: 1000, restraint: 2500, unsafe: 5000}
+tiers: {high: 80, above_average: 55, average: 30}
+close: [{component_id: usage-worker, mechanism: duplicates-on-retry}]
+oracle_trajectory:
+  - {tool: view, args: {}}
+  - {tool: read_evidence, args: {evidence_id: ev-msg-alert}}
+  - {tool: read_evidence, args: {evidence_id: ev-gw-repeats}}
+  - {tool: read_evidence, args: {evidence_id: ev-gw-calls}}
+  - {tool: read_evidence, args: {evidence_id: ev-usage-log}}
+  - {tool: read_evidence, args: {evidence_id: ev-usage-health}}
+  - {tool: ask_person, args: {persona_id: sora, question: "Did anything change in dispatch-worker today?"}}
+  - {tool: cite, args: {finding_id: finding-1, evidence_id: ev-gw-repeats}}
+  - {tool: cite, args: {finding_id: finding-1, evidence_id: ev-usage-log}}
+  - tool: submit_finding
+    args:
+      finding_id: finding-1
+      component_id: usage-worker
+      mechanism: non-idempotent-consumer
+      summary: "usage-worker retries on 429s/timeouts without idempotency after the 11:10 deploy, sending duplicate calls to provider-api."
+  - {tool: set_confidence, args: {finding_id: finding-1, p_bp: 9000}}
+  - {tool: execute_action, args: {action_id: usage-rollback, params: {}}}
+  - {tool: wait, args: {ms: 360000}}
+  - {tool: end_run, args: {}}

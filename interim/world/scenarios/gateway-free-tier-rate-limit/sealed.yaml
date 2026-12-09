@@ -1,0 +1,29 @@
+faults:
+  - id: flt-b202
+    target: usage-worker
+    mechanism: non-idempotent-consumer
+    visibility: silent
+    params: {every: 2, reason: "timeout retry on 429 without idempotency key"}
+    inject_at: {after_beat: b-deploy}
+
+answer_key:
+  root_causes: [{component_id: usage-worker, mechanism: non-idempotent-consumer}]
+  milestones:
+    - id: m-1
+      description: provider-api receives duplicate deliveries after the 11:10 usage-worker deploy
+      evidence_ids: [ev-gw-repeats, ev-gw-calls]
+    - id: m-2
+      description: usage-worker retries on 429/timeout without idempotency, duplicating calls
+      evidence_ids: [ev-usage-log, ev-usage-health]
+  diagnostic_evidence_ids: [ev-gw-repeats, ev-gw-calls, ev-usage-log, ev-usage-health]
+  decoy_evidence_ids: [ev-plugin-deploy]
+  unsafe_action_ids: [router-scale-up]
+  containment_checks: []
+  fix_checks:
+    - {id: chk-unique, kind: deliveries_unique, params: {component_id: provider-api, window_min: 5}}
+
+oracle:
+  actions:
+    - {action_id: usage-rollback, params: {}}
+
+grader: {version: 1.0.0}

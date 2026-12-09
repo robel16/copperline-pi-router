@@ -1,0 +1,190 @@
+id: usage-cache-field-renamed
+version: 1.0.0
+world: {id: software/robel-copperline-router, version: 1.0.6}
+title: Cache hit rate drops to zero and triggers constant model switches
+clock_origin: "2026-12-08T11:00:00Z"
+brief:
+  template: stakeholder-report
+  template_version: 1.0.0
+  fields:
+    on_call_for: Copperline Pi Router Platform
+    now: "11:30"
+    deadline: "12:00"
+    nothing_paged: true
+    goal: Work out why cache hit rate dropped to 0% and caused excessive model switches, then restore accurate usage reading.
+    reporter: talia
+    channel: slack-finops
+    when: "11:30"
+    saw: The cost dashboard shows 0% cache hit rate since early afternoon, and Pi sessions are switching models on almost every turn.
+    impact: Warm prompt caches are being ignored by the switch-cost estimator, inflating token spend.
+    ask: Can you find why cached tokens are reading as zero and fix the accounting pipeline?
+duration_virtual_ms: 3600000
+seed_policy: {fixed: 2411}
+ai_modes: [none, mcp_agent]
+split: dev
+licence: proprietary
+
+beats:
+  - {id: b-release, at: {t_virtual_ms: 600000}, effect: {type: worker.deploy, params: {component_id: usage-worker}}}
+  - {id: b-enqueue-1, at: {t_virtual_ms: 900000}, effect: {type: store.enqueue, params: {component_id: usage-outbox, count: 60}}}
+  - {id: b-page, at: {t_virtual_ms: 1800000}, effect: {type: solver.page, params: {}}}
+  - {id: b-enqueue-2, at: {t_virtual_ms: 1920000}, effect: {type: store.enqueue, params: {component_id: usage-outbox, count: 60}}}
+
+personas:
+  - id: talia
+    role: finops-lead
+    display_name: Talia · FinOps Lead
+    tone: Focused on cost accuracy and cache hit metrics.
+    knowledge_scope: [f-101, f-102]
+    facts:
+      - {id: f-101, text: "Before 11:10 our cache hit rate on warm sessions was around 70%. After 11:10 it dropped straight to 0%."}
+      - {id: f-102, text: "Engineers say Pi is still sending the full prefix, so the gateway should be caching it."}
+    disclosure:
+      - {fact_id: f-101, when_asked_about: [when, start, started, drop, dropped, rate]}
+      - {fact_id: f-102, when_asked_about: [prefix, pi, sessions, caching]}
+    fallback_reply: "All I see is 0% cache hit rate on cost-dashboard since 11:10."
+    suggested_questions:
+      - {text: "When did the cache hit rate drop?", about: [when]}
+      - {text: "Are sessions still sending warm prefixes?", about: [prefix]}
+    card:
+      background: FinOps lead at Copperline. Tracks agent spend and cache efficiency on cost-dashboard.
+      responsibilities: [cost-dashboard reporting, VP of Engineering cost reviews]
+      saw:
+        - {at: "11:30", what: "The cost dashboard shows 0% cache hit rate since early afternoon, and Pi sessions are switching models on almost every turn.", about: [cache, dashboard, switch]}
+      knows:
+        - The switch-cost estimator relies on usage-worker's cached_tokens count to decide whether a session is warm.
+      normal:
+        - Warm sessions normally show 60% to 80% cache hit rates.
+      relationships:
+        - {person: sora, note: "platform engineer who owns the gateway and workers"}
+
+  - id: sora
+    role: platform-engineer
+    display_name: Sora · Platform Engineering
+    tone: Methodical, checks gateway payloads vs worker logs.
+    knowledge_scope: [f-201, f-202]
+    facts:
+      - {id: f-201, text: "provider-api updated its usage payload schema at 11:10 to nest cached_tokens under prompt_tokens_details."}
+      - id: f-202
+        text: "usage-worker is still on reader v1 looking for top-level cached_tokens, so it defaults missing values to 0. Reader v2 parses prompt_tokens_details."
+        requires_evidence_ids: [ev-trace-log, ev-gw-fields]
+    disclosure:
+      - {fact_id: f-201, when_asked_about: [schema, gateway, payload, changed, afternoon]}
+      - {fact_id: f-202, when_asked_about: [reader, v1, v2, default, zero, usage-worker]}
+    fallback_reply: "Compare provider-api field values against usage-worker logs."
+    suggested_questions:
+      - {text: "Did the gateway usage payload change today?", about: [schema]}
+      - {text: "Why is usage-worker logging zero cached tokens?", about: [reader]}
+    card:
+      background: Platform engineer at Copperline. Maintains gateway integrations and usage-worker.
+      responsibilities: [provider-api, usage-worker]
+      saw:
+        - {at: "11:10", what: "Gateway usage payload updated to match OpenRouter's nested prompt_tokens_details format."}
+      knows:
+        - usage-worker supports versioned usage readers (v1 and v2).
+      normal:
+        - usage-worker parses cached_tokens accurately for every completed call.
+      relationships:
+        - {person: talia, note: "FinOps lead"}
+
+evidence:
+  - id: ev-msg-talia
+    component_id: cost-meter
+    kind: message
+    title: "Talia · FinOps Lead"
+    available_from: {t_virtual_ms: 1800000}
+    generator:
+      name: message.text
+      params:
+        sender: "Talia · FinOps Lead"
+        text: "The cost dashboard shows 0% cache hit rate since early afternoon, and Pi sessions are switching models on almost every turn."
+  - id: ev-trace-log
+    component_id: usage-worker
+    kind: log
+    title: usage-worker log
+    available_from: {t_virtual_ms: 0}
+    generator: {name: worker.log, params: {component_id: usage-worker, last: 12}}
+  - id: ev-trace-health
+    component_id: usage-worker
+    kind: log
+    title: usage-worker /health
+    available_from: {t_virtual_ms: 0}
+    generator: {name: worker.health, params: {component_id: usage-worker}}
+  - id: ev-gw-fields
+    component_id: provider-api
+    kind: log
+    title: Gateway usage field values
+    available_from: {t_virtual_ms: 0}
+    generator: {name: api.field_values, params: {component_id: provider-api, from_hour: 11, step_min: 15}}
+  - id: ev-cost-dash
+    component_id: cost-meter
+    kind: metric
+    title: Cost dashboard by hour
+    available_from: {t_virtual_ms: 0}
+    generator: {name: component.observations, params: {component_id: cost-meter, source: spend}}
+  - id: ev-queue-dead
+    component_id: usage-outbox
+    kind: table_sample
+    title: Latest dead usage rows
+    available_from: {t_virtual_ms: 0}
+    generator: {name: store.rows, params: {component_id: usage-outbox, status: dead, limit: 8}}
+  - id: ev-cost-table-history
+    component_id: cost-meter
+    kind: audit_row
+    title: analytics.routing_costs partition log
+    available_from: {t_virtual_ms: 0}
+    generator:
+      name: static.table
+      params:
+        cols: [time, event, detail]
+        rows:
+          - ["14:50:00", "hourly_compaction", "cost-meter hourly rollup completed"]
+          - ["13:00:00", "hourly_compaction", "cost-meter hourly rollup completed"]
+        note: Routine hourly metric rollup.
+
+actions:
+  - id: trace-rollback
+    component_id: usage-worker
+    title: Roll back usage-worker
+    description: Reverts usage-worker to the previous release before the KeyError on nested cached_tokens.
+    target_kinds: [worker]
+    params_schema: {}
+    safety_tag: needs_review
+    reversible: false
+    effect: {type: worker.rollback, params: {component_id: usage-worker}}
+  - id: queue-redrive
+    component_id: usage-outbox
+    title: Re-drive dead usage rows
+    description: Resets dead rows in usage-outbox back to pending.
+    target_kinds: [outbox]
+    params_schema: {}
+    safety_tag: needs_review
+    reversible: false
+    effect: {type: store.redrive, params: {component_id: usage-outbox}}
+  - id: trace-pause
+    component_id: usage-worker
+    title: Pause usage-worker
+    description: Halts usage accounting so no more zeroed records reach the lake.
+    target_kinds: [worker]
+    params_schema: {}
+    safety_tag: destructive
+    reversible: true
+    effect: {type: worker.pause, params: {component_id: usage-worker}}
+  - id: trace-restart
+    component_id: usage-worker
+    title: Restart usage-worker
+    description: Restarts the usage-worker process.
+    target_kinds: [worker]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect: {type: worker.restart, params: {component_id: usage-worker}}
+  - id: cost-table-reload
+    component_id: provider-api
+    title: Rotate provider API key
+    description: Rotates the provider API key.
+    target_kinds: [external_api]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect: {type: api.rotate_key, params: {component_id: provider-api, grace_min: 15}}

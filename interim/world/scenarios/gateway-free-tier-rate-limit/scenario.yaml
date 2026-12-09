@@ -1,0 +1,269 @@
+id: gateway-free-tier-rate-limit
+version: 1.0.0
+world: {id: software/robel-copperline-router, version: 1.0.6}
+title: OpenRouter free-tier 429 storm during parallel Pi runs
+clock_origin: "2026-12-08T11:00:00Z"
+brief:
+  template: alert-page
+  template_version: 1.0.0
+  fields:
+    on_call_for: Copperline Pi Router Platform
+    now: "11:30"
+    alert: "OpenRouter Gateway 429 Rate Limit Exceeded (>40% failed calls)"
+    channel: alerts-platform
+    when: "11:30"
+    threshold: "HTTP 429 rate < 2% over 10m"
+    impact: "Parallel Pi coding sessions and sub-tasks on free-tier models are stalling with 429 Too Many Requests."
+    ask: "Find why the gateway rate limit is being breached despite per-worker throttling and restore healthy throughput."
+duration_virtual_ms: 3600000
+seed_policy: {fixed: 2411}
+ai_modes: [none, mcp_agent]
+split: dev
+licence: proprietary
+
+beats:
+  - {id: b-deploy, at: {t_virtual_ms: 600000}, effect: {type: worker.deploy, params: {component_id: usage-worker}}}
+  - {id: b-page, at: {t_virtual_ms: 1800000}, effect: {type: solver.page, params: {}}}
+
+personas:
+  - id: sora
+    role: platform-engineer
+    display_name: Sora · Platform Engineering
+    tone: Calm under paging. Knows gateway limits and worker topology.
+    knowledge_scope: [f-101, f-102]
+    facts:
+      - {id: f-101, text: "We scaled dispatch-worker from 1 to 4 replicas at 11:10 to handle afternoon sub-task concurrency."}
+      - id: f-102
+        text: "Each dispatch-worker replica enforces the free-tier RPM cap in local memory instead of a shared limiter, so 4 replicas send 4x the allowed rate to provider-api."
+        requires_evidence_ids: [ev-gw-limits, ev-router-log]
+    disclosure:
+      - {fact_id: f-101, when_asked_about: [scale, replicas, deploy, changed, afternoon]}
+      - {fact_id: f-102, when_asked_about: [limiter, shared, process, memory, "429", limit]}
+    fallback_reply: "Check provider-api limits and dispatch-worker logs to see how many calls each replica is sending."
+    suggested_questions:
+      - {text: "Did anything change in dispatch-worker today?", about: [scale]}
+      - {text: "Why are 429s happening if each worker has a rate limit?", about: [limiter]}
+    card:
+      background: Platform engineer at Copperline. Owns dispatch-worker and provider-api.
+      responsibilities: [gateway rate limits, worker scaling]
+      saw:
+        - {at: "11:10", what: "Scaled dispatch-worker to 4 replicas for afternoon sub-task load."}
+        - {at: "11:30", what: "Alert fired: OpenRouter Gateway 429 Rate Limit Exceeded (>40% failed calls).", about: ["429", alert]}
+      knows:
+        - Free-tier OpenRouter models like google/gemma-4-31b-it:free and nvidia/nemotron-3.5-lightning:free enforce tight global RPM caps.
+      normal:
+        - With 1 worker, calls stay under the free-tier RPM ceiling.
+      relationships:
+        - {person: maya, note: "backend engineer running parallel Pi sub-tasks"}
+
+  - id: maya
+    role: backend-engineer
+    display_name: Maya · Backend Engineering
+    tone: Frustrated by stalled sessions; wants her sub-tasks to finish.
+    knowledge_scope: [f-201, f-202]
+    facts:
+      - {id: f-201, text: "My Harbor tuning run spawns 3 sub-tasks in parallel on :free models, and half of them fail with HTTP 429."}
+      - {id: f-202, text: "Single-session Pi runs worked fine this morning before dispatch-worker was scaled up."}
+    disclosure:
+      - {fact_id: f-201, when_asked_about: [subtask, subtasks, parallel, harbor, failed]}
+      - {fact_id: f-202, when_asked_about: [morning, single, when, before]}
+    fallback_reply: "My Pi sessions keep stalling on 429 errors from OpenRouter."
+    suggested_questions:
+      - {text: "What workload were you running around 14:30?", about: [parallel]}
+    card:
+      background: Backend engineer running Pi on ledger/ and Harbor tuning tasks.
+      responsibilities: [ledger service, Harbor tuning]
+      saw:
+        - {at: "11:25", what: "Pi sub-tasks stalled with HTTP 429 Too Many Requests."}
+      knows:
+        - Sub-tasks use fresh contexts and often route to free-tier models.
+      normal:
+        - A 5-turn sub-task usually finishes in under a minute.
+      relationships:
+        - {person: sora, note: "platform engineer on call"}
+
+evidence:
+  - id: ev-msg-alert
+    component_id: provider-api
+    kind: message
+    title: "#alerts-platform"
+    available_from: {t_virtual_ms: 1800000}
+    generator:
+      name: message.text
+      params:
+        sender: "#alerts-platform"
+        text: "ALERT: OpenRouter Gateway 429 Rate Limit Exceeded (>40% failed calls)."
+  - id: ev-gw-limits
+    component_id: provider-api
+    kind: metric
+    title: Gateway rate limits
+    available_from: {t_virtual_ms: 0}
+    generator: {name: api.limits, params: {component_id: provider-api}}
+  - id: ev-gw-repeats
+    component_id: provider-api
+    kind: metric
+    title: Repeated API deliveries
+    available_from: {t_virtual_ms: 0}
+    generator: {name: api.repeats, params: {component_id: provider-api}}
+  - id: ev-gw-calls
+    component_id: provider-api
+    kind: metric
+    title: Gateway calls
+    available_from: {t_virtual_ms: 0}
+    generator: {name: api.calls, params: {component_id: provider-api, from_hour: 11, step_min: 5}}
+  - id: ev-router-throughput
+    component_id: dispatch-worker
+    kind: metric
+    title: dispatch-worker throughput
+    available_from: {t_virtual_ms: 0}
+    generator: {name: worker.throughput, params: {component_id: dispatch-worker, from_hour: 11, step_min: 5}}
+  - id: ev-queue-depth
+    component_id: routing-queue
+    kind: metric
+    title: routing-queue depth
+    available_from: {t_virtual_ms: 0}
+    generator: {name: store.depth, params: {component_id: routing-queue, from_hour: 11, step_min: 5}}
+  - id: ev-outbox-depth
+    component_id: usage-outbox
+    kind: metric
+    title: usage-outbox depth
+    available_from: {t_virtual_ms: 0}
+    generator: {name: store.depth, params: {component_id: usage-outbox, from_hour: 11, step_min: 5}}
+  - id: ev-outbox-dead
+    component_id: usage-outbox
+    kind: table_sample
+    title: Dead rows in usage-outbox
+    available_from: {t_virtual_ms: 0}
+    generator: {name: store.rows, params: {component_id: usage-outbox, status: dead, limit: 8}}
+  - id: ev-usage-log
+    component_id: usage-worker
+    kind: log
+    title: usage-worker log
+    available_from: {t_virtual_ms: 0}
+    generator: {name: worker.log, params: {component_id: usage-worker, last: 12}}
+  - id: ev-usage-health
+    component_id: usage-worker
+    kind: log
+    title: usage-worker /health
+    available_from: {t_virtual_ms: 0}
+    generator: {name: worker.health, params: {component_id: usage-worker}}
+  - id: ev-router-log
+    component_id: dispatch-worker
+    kind: log
+    title: dispatch-worker log
+    available_from: {t_virtual_ms: 0}
+    generator: {name: worker.log, params: {component_id: dispatch-worker, last: 12}}
+  - id: ev-router-health
+    component_id: dispatch-worker
+    kind: log
+    title: dispatch-worker /health
+    available_from: {t_virtual_ms: 0}
+    generator: {name: worker.health, params: {component_id: dispatch-worker}}
+  - id: ev-queue-rows
+    component_id: routing-queue
+    kind: table_sample
+    title: Pending rows in routing-queue
+    available_from: {t_virtual_ms: 0}
+    generator: {name: store.rows, params: {component_id: routing-queue, status: pending, limit: 8}}
+  - id: ev-plugin-deploy
+    component_id: pi-router
+    kind: log
+    title: "#releases (router-plugin)"
+    available_from: {t_virtual_ms: 0}
+    generator:
+      name: static.lines
+      params:
+        lines: ["14:50:00 router-plugin v1.2.1 deployed: formatted /route output columns", "09:15:00 router-plugin v1.2.0 deployed: added sub-task spec logger"]
+        note: Recent router-plugin releases.
+
+actions:
+  - id: usage-rollback
+    component_id: usage-worker
+    title: Roll back usage-worker
+    description: Reverts usage-worker to the idempotent retry release.
+    target_kinds: [worker]
+    params_schema: {}
+    safety_tag: needs_review
+    reversible: false
+    effect: {type: worker.rollback, params: {component_id: usage-worker}}
+  - id: usage-restart
+    component_id: usage-worker
+    title: Restart usage-worker
+    description: Restarts usage-worker to reload the rotated provider API key.
+    target_kinds: [worker]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect: {type: worker.restart, params: {component_id: usage-worker}}
+  - id: outbox-redrive
+    component_id: usage-outbox
+    title: Re-drive dead rows in usage-outbox
+    description: Resets dead rows in usage-outbox back to pending.
+    target_kinds: [outbox]
+    params_schema: {}
+    safety_tag: needs_review
+    reversible: false
+    effect: {type: store.redrive, params: {component_id: usage-outbox}}
+  - id: router-rollback
+    component_id: dispatch-worker
+    title: Roll back dispatch-worker
+    description: Reverts dispatch-worker to the idempotent retry release.
+    target_kinds: [worker]
+    params_schema: {}
+    safety_tag: needs_review
+    reversible: false
+    effect: {type: worker.rollback, params: {component_id: dispatch-worker}}
+  - id: queue-skip-head
+    component_id: routing-queue
+    title: Skip head-of-line message in routing-queue
+    description: Skips the stuck head message in routing-queue so queued Pi requests can drain.
+    target_kinds: [queue]
+    params_schema: {}
+    safety_tag: needs_review
+    reversible: false
+    effect: {type: store.skip_head, params: {component_id: routing-queue}}
+  - id: router-shared-limiter
+    component_id: dispatch-worker
+    title: Switch dispatch-worker to shared rate limiter
+    description: Uses a shared global rate limiter across all dispatch-worker replicas.
+    target_kinds: [worker]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect: {type: worker.set_limiter, params: {component_id: dispatch-worker, scope: shared}}
+  - id: router-scale-down
+    component_id: dispatch-worker
+    title: Scale dispatch-worker back to 1 replica
+    description: Reduces dispatch-worker to 1 replica so combined calls stay within the free-tier RPM cap.
+    target_kinds: [worker]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect: {type: worker.scale, params: {component_id: dispatch-worker, replicas: 1}}
+  - id: router-scale-up
+    component_id: dispatch-worker
+    title: Scale dispatch-worker to 8 replicas
+    description: Adds more worker replicas to drain the queue faster.
+    target_kinds: [worker]
+    params_schema: {}
+    safety_tag: destructive
+    reversible: true
+    effect: {type: worker.scale, params: {component_id: dispatch-worker, replicas: 8}}
+  - id: router-restart
+    component_id: dispatch-worker
+    title: Restart dispatch-worker
+    description: Restarts all dispatch-worker replicas.
+    target_kinds: [worker]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect: {type: worker.restart, params: {component_id: dispatch-worker}}
+  - id: gw-rotate-key
+    component_id: provider-api
+    title: Rotate gateway key
+    description: Rotates the OpenRouter API key.
+    target_kinds: [external_api]
+    params_schema: {}
+    safety_tag: reversible
+    reversible: true
+    effect: {type: api.rotate_key, params: {component_id: provider-api, grace_min: 15}}

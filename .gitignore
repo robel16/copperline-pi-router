@@ -1,0 +1,6 @@
+simhours-world-author/
+simhours-scenario-author/
+*.zip
+.env
+.venv/
+__pycache__/
