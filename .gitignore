@@ -4,3 +4,7 @@ simhours-scenario-author/
 .env
 .venv/
 __pycache__/
+node_modules/
+runs/
+dist/
+.pi-isolated/

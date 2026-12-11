@@ -1,0 +1,69 @@
+{
+  "version": "1.0.0",
+  "name": "Copperline Pi Model Routing Policy",
+  "pinnedBaselineModel": "gemini-2.5-flash",
+  "cheapestBaselineModel": "nvidia/nemotron-3.5-lightning:free",
+  "costCeilingUsdPerTask": 1.50,
+  "latencyTargetMs": 15000,
+  "switchCooldownTurns": 2,
+  "models": [
+    {
+      "id": "gemini-2.5-flash",
+      "provider": "google",
+      "tier": 3,
+      "label": "Strong (Gemini 2.5 Flash)",
+      "defaultEffort": "medium",
+      "inputUsdPer1M": 0.30,
+      "cachedReadMultiplier": 0.25,
+      "cacheWriteMultiplier": 1.25,
+      "outputUsdPer1M": 2.50,
+      "cacheTtlSeconds": 300
+    },
+    {
+      "id": "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "provider": "openrouter",
+      "tier": 2,
+      "label": "Standard (Nemotron 550B Free)",
+      "defaultEffort": "low",
+      "inputUsdPer1M": 0.15,
+      "cachedReadMultiplier": 0.25,
+      "cacheWriteMultiplier": 1.25,
+      "outputUsdPer1M": 0.60,
+      "cacheTtlSeconds": 300,
+      "billedZeroOnFreeTier": true
+    },
+    {
+      "id": "nvidia/nemotron-3.5-lightning:free",
+      "provider": "openrouter",
+      "tier": 1,
+      "label": "Economy (Free / List Equivalent)",
+      "defaultEffort": "low",
+      "inputUsdPer1M": 0.10,
+      "cachedReadMultiplier": 0.25,
+      "cacheWriteMultiplier": 1.25,
+      "outputUsdPer1M": 0.40,
+      "cacheTtlSeconds": 300,
+      "billedZeroOnFreeTier": true
+    }
+  ],
+  "sensitivePathFloors": [
+    { "pattern": "payments/", "minTier": 3, "reason": "Core payment processing requires frontier review." },
+    { "pattern": "auth/", "minTier": 3, "reason": "Authentication and session security requires frontier review." },
+    { "pattern": "security/", "minTier": 3, "reason": "Security controls require frontier review." },
+    { "pattern": "ledger/", "minTier": 2, "reason": "Financial ledger logic requires at least standard tier." }
+  ],
+  "stepUpRules": {
+    "consecutiveToolFailures": 2,
+    "repeatedFileEdits": 2,
+    "turnsWithoutProgress": 3
+  },
+  "stepDownRules": {
+    "consecutivePassingTurns": 2,
+    "requireColdCacheOrNetSavings": true
+  },
+  "noSwitchRules": {
+    "blockWhenWarmCacheCostsMore": true,
+    "blockBelowSensitiveFloor": true,
+    "blockBelowBudgetMarginUsd": 0.10
+  }
+}
