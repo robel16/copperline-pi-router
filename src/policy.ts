@@ -78,6 +78,19 @@ export function evaluatePolicy(
     ruleFired = "no_switch_step_down_requires_passing_turns";
   }
 
+  // 4b. Enforce latency target step-down if previous turn exceeded latencyTargetMs
+  if (
+    features.level === "turn" &&
+    !stepUpTriggered &&
+    typeof features.lastLatencyMs === "number" &&
+    features.lastLatencyMs > policy.latencyTargetMs &&
+    targetTier > (floor ?? 1)
+  ) {
+    targetTier = Math.max(floor ?? 1, targetTier - 1) as 1 | 2 | 3;
+    targetModel = modelForTier(policy, targetTier);
+    ruleFired = "latency_target_step_down";
+  }
+
   // 5. Price the switch against the warm cache
   const estimate = estimateStayAndSwitch(
     policy,
@@ -95,7 +108,8 @@ export function evaluatePolicy(
       targetTier = currentModel.tier;
       ruleFired = "no_switch_cooldown_active";
     } else if (
-      policy.noSwitchRules.blockWhenWarmCacheCostsMore &&
+      (policy.noSwitchRules.blockWhenWarmCacheCostsMore ||
+        policy.stepDownRules.requireColdCacheOrNetSavings) &&
       features.cacheWarm &&
       estimate.switchEstimateUsd >= estimate.stayEstimateUsd
     ) {

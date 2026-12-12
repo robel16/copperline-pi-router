@@ -81,6 +81,8 @@ export default function copperlineRouterExtension(pi: any) {
   let currentModelId = policy.pinnedBaselineModel;
   let lastModelId: string | null = null;
   let lastCallAtMs: number | null = null;
+  let lastLatencyMs = 0;
+  let lastStopReason: string | null = null;
   let callStartedAtMs = Date.now();
   let compactedSinceLastCall = false;
   let compactionCount = 0;
@@ -179,6 +181,7 @@ export default function copperlineRouterExtension(pi: any) {
       currentTier: activeSpec.tier,
       cacheWarm: warm,
       msSinceLastCall: lastCallAtMs ? nowMs - lastCallAtMs : 0,
+      lastLatencyMs,
       compactionCount,
       consecutiveToolFailures,
       consecutivePassingTurns,
@@ -226,6 +229,8 @@ export default function copperlineRouterExtension(pi: any) {
     lastCallAtMs = nowMs;
     lastModelId = currentModelId;
     const latencyMs = nowMs - callStartedAtMs;
+    lastLatencyMs = latencyMs;
+    lastStopReason = typeof event?.message?.stopReason === "string" ? event.message.stopReason : null;
 
     const u = event?.message?.usage ?? {};
     const cached = Number(u.cacheRead ?? u.prompt_tokens_details?.cached_tokens ?? 0);
@@ -241,7 +246,16 @@ export default function copperlineRouterExtension(pi: any) {
   });
 
   pi.on("agent_end", async (_event: any, ctx: any) => {
-    logger.finalizeOutcome("passed");
+    const envOutcome = process.env.PI_ROUTER_TASK_OUTCOME;
+    const outcome =
+      envOutcome === "passed" || envOutcome === "failed" || envOutcome === "aborted"
+        ? envOutcome
+        : lastStopReason === "error"
+          ? "failed"
+          : lastStopReason === "aborted"
+            ? "aborted"
+            : "completed_unverified";
+    logger.finalizeOutcome(outcome);
     const receipt = formatReceipt(policy, logger.all());
     ctx?.ui?.notify?.(receipt, "info");
     if (!ctx?.ui?.notify) {

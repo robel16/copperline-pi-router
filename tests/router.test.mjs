@@ -244,7 +244,7 @@ test("6. Pi extension lifecycle: hooks register, setModel fires in turn_start be
     assert.equal(lines.length, 1);
     assert.equal(lines[0].chosenModelId, "gemini-2.5-flash");
     assert.equal(lines[0].floorApplied, 3);
-    assert.equal(lines[0].taskOutcome, "passed");
+    assert.equal(lines[0].taskOutcome, "completed_unverified");
     assert.equal(lines[0].reportedUsage.cachedInputTokens, 2000);
 
     assert.equal(notifications.length, 1);
@@ -269,4 +269,27 @@ test("6. Pi extension lifecycle: hooks register, setModel fires in turn_start be
     else process.env.PI_ROUTER_SESSION_ID = prevSessionId;
     rmSync(tempRoot, { recursive: true, force: true });
   }
+});
+
+test("7. Latency target (>15000ms) triggers latency_target_step_down when no floor blocks it", () => {
+  const features = baseFeatures({
+    currentModelId: "gemini-2.5-flash",
+    currentTier: 3,
+    cacheWarm: false,
+    lastLatencyMs: 22000,
+    consecutivePassingTurns: 2,
+    turnsSinceLastSwitch: 3,
+  });
+  const keepTier3 = {
+    engine: "heuristic",
+    suggestedModelId: "gemini-2.5-flash",
+    suggestedTier: 3,
+    suggestedEffort: "medium",
+    confidence: 0.8,
+    reason: "Stay on Tier 3",
+  };
+  const decision = evaluatePolicy(policy, features, keepTier3);
+  assert.equal(decision.chosenTier, 2);
+  assert.equal(decision.ruleFired, "latency_target_step_down");
+  assert.equal(decision.switched, true);
 });

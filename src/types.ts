@@ -55,6 +55,7 @@ export interface SessionFeatures {
   currentTier: 1 | 2 | 3;
   cacheWarm: boolean;
   msSinceLastCall: number;
+  lastLatencyMs?: number;
   compactionCount: number;
   consecutiveToolFailures: number;
   consecutivePassingTurns: number;
@@ -125,5 +126,5 @@ export interface TraceRecord {
   stayEstimateUsd: number;
   switchEstimateUsd: number;
   reportedUsage?: ReportedUsage;
-  taskOutcome?: "passed" | "failed" | "aborted" | "running";
+  taskOutcome?: "passed" | "failed" | "aborted" | "running" | "completed_unverified";
 }
