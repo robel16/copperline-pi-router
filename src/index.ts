@@ -197,6 +197,8 @@ export default function copperlineRouterExtension(pi: any) {
 
     if (decision.switched) {
       await applyModelIfAvailable(ctx, decision.chosenModelId, decision.chosenEffort);
+      lastModelId = decision.chosenModelId;
+      lastCallAtMs = null;
       turnsSinceLastSwitch = 0;
     } else {
       turnsSinceLastSwitch += 1;

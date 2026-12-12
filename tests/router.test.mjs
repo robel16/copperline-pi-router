@@ -293,3 +293,26 @@ test("7. Latency target (>15000ms) triggers latency_target_step_down when no flo
   assert.equal(decision.ruleFired, "latency_target_step_down");
   assert.equal(decision.switched, true);
 });
+
+test("8. Cold cache (idle gap, compaction, or sub-task) prefers switching to cheaper tier", () => {
+  const features = baseFeatures({
+    currentModelId: "gemini-2.5-flash",
+    currentTier: 3,
+    cacheWarm: false,
+    estimatedPrefixTokens: 4000,
+    consecutivePassingTurns: 2,
+    turnsSinceLastSwitch: 3,
+  });
+  const stepDown = {
+    engine: "heuristic",
+    suggestedModelId: "nvidia/nemotron-3-ultra-550b-a55b:free",
+    suggestedTier: 2,
+    suggestedEffort: "low",
+    confidence: 0.8,
+    reason: "Step down on cold cache",
+  };
+  const decision = evaluatePolicy(policy, features, stepDown);
+  assert.equal(decision.switched, true);
+  assert.equal(decision.chosenTier, 2);
+  assert.equal(decision.ruleFired, "cold_cache_switch_preferred");
+});

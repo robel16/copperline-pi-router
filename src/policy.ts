@@ -119,6 +119,17 @@ export function evaluatePolicy(
     }
   }
 
+  // Prefer switching when the cache is already cold (idle gap, compaction, or sub-task start)
+  if (
+    targetModel.id !== currentModel.id &&
+    !features.cacheWarm &&
+    !mustUpgrade &&
+    estimate.switchEstimateUsd < estimate.stayEstimateUsd &&
+    ruleFired === "engine_advice_accepted"
+  ) {
+    ruleFired = "cold_cache_switch_preferred";
+  }
+
   return {
     chosenModelId: targetModel.id,
     chosenTier: targetTier,

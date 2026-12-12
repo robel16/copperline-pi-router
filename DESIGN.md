@@ -1,29 +1,26 @@
 # Design: Copperline Pi Model Router
 
-## 1. Where Routing Hooks Into Pi (`1.8.0`)
+## 1. Two-Level Routing & Next-Call Verification
 
-Inspection of `@earendil-works/pi-coding-agent` (`dist/core/agent-session.js` and `dist/core/agent-loop.js`) shows that `pi.setModel(model)` mutates `this.agent.state.model`, and `AgentSession._installAgentRequestProjection()` re-reads `this.agent.state.model` inside `prepareRequest()` right before `streamAssistantResponse()`. Because `turn_start` fires before `prepareRequest()`, calling `pi.setModel()` and `pi.setThinkingLevel()` inside `turn_start` takes effect on the **very next LLM call** without restarting the session or mutating the prompt prefix.
+Inspection of `@earendil-works/pi-coding-agent` (`dist/core/agent-session.js` and `dist/core/agent-loop.js`) shows that `pi.setModel(model)` mutates `this.agent.state.model`, and `AgentSession._installAgentRequestProjection()` re-reads `this.agent.state.model` inside `prepareRequest()` right before `streamAssistantResponse()`. Because `turn_start` fires before `prepareRequest()`, calling `pi.setModel()` and `pi.setThinkingLevel()` inside `turn_start` takes effect on the **very next LLM call**.
 
-`before_provider_request` is strictly read-only: it estimates `estimatedPrefixTokens` from `Math.round(JSON.stringify(payload).length / 4)` and returns `undefined` so prefix caching is never broken by request rewriting.
+- **Next-call test & result:** `tests/router.test.mjs` (Test 6) mocks `AgentSession` (`pi.setModel`, `pi.setThinkingLevel`) and verifies that after `before_agent_start` sees `src/payments/refund.ts`, `turn_start` immediately calls `pi.setModel("gemini-2.5-flash")` and `pi.setThinkingLevel("medium")` *before* the LLM call executes. `traces/google-smoke.jsonl` and `traces/heldout-best/*.jsonl` confirm this in live runs.
+- **Outside sub-tasks (`before_provider_request`):** `src/index.ts` reads payload length (`Math.round(bytes / 4)`) to estimate `estimatedPrefixTokens` and returns `undefined`—never mutating `messages`, `systemPrompt`, or `tools`.
+- **Sub-task level (`delegate_subtask`):** Receives only a written spec (`goal`, `paths`, `contextSummary`, `constraints`). Why: because the sub-task starts with `cacheWarm: false` and no parent history, it needs `goal`/`constraints` to bound execution, `paths` so `requiredFloorForPaths()` enforces sensitive floors, and `contextSummary` so it does not waste turns rediscovering parent state.
 
-## 2. Policy vs. Decision Engine Separation
+## 2. Context Integrity: Model Switch & Compaction
 
-- **Advisory Decision Engines (`src/engines/`):** `HeuristicEngine` and `ClassifierEngine` implement `DecisionEngine.suggest(features, policy)` and are swappable via `PI_ROUTER_ENGINE` or `/route engine heuristic|classifier` with zero policy changes.
-- **Enforced Policy (`evaluatePolicy()` in `src/policy.ts`):** Runs **after** the engine suggestion and strictly enforces:
-  1. **Step-up on run signals:** `consecutiveToolFailures >= 2`, `repeatedFileEdits >= 3`, or `turnsWithoutProgress >= 2` escalates tier (`step_up_on_run_signals`).
-  2. **Sensitive-path floors:** `requiredFloorForPaths()` overrides any lower engine suggestion to Tier 3 for `payments/`, `auth/`, `security/` (`floor_enforced_tier_3`) and Tier 2 for `ledger/` (`floor_enforced_tier_2`).
-  3. **Cost ceiling:** Caps non-floor turns at Tier 1 once remaining budget (`$1.50 - spentUsd`) drops to `<= $0.10` (`cost_ceiling_cap`).
-  4. **Step-down discipline & latency target:** Requires `consecutivePassingTurns >= 2` before stepping down (`no_switch_step_down_requires_passing_turns`), and steps down 1 tier if `lastLatencyMs > 15000` (`latency_target_step_down`, respecting floors).
-  5. **Cooldown & warm-cache gate:** Blocks switches within `switchCooldownTurns: 2` (`no_switch_cooldown_active`) or when `cacheWarm` is true and `switchEstimateUsd >= stayEstimateUsd` (`no_switch_warm_cache_penalty`).
+- **Model switch (`if (decision.switched)` in `src/index.ts`):** `lastModelId` updates to `decision.chosenModelId`, `lastCallAtMs` resets to `null`, and `turnsSinceLastSwitch` resets to `0`. Conversation messages stay in Pi's `AgentSession`, while **provider-side prompt prefix cache is lost** on the new model (plus any model-specific thinking-block/tool-format differences), so the next call pays `cacheWriteMultiplier: 1.25`.
+- **Compaction (`session_compact`):** Sets `compactedSinceLastCall = true` and increments `compactionCount`. `isCacheWarm()` (`src/economics.ts`) immediately returns `false` on the next `turn_start`, resetting the warm-cache gate.
 
-## 3. Switch Economics: Consistent Example
+## 3. Switch Economics: Break-Even, Drift & Cold-Cache Preference
 
-In `src/economics.ts`, `estimateStayAndSwitch()` prices staying on a warm prefix at `cachedReadMultiplier: 0.25` vs. switching at `cacheWriteMultiplier: 1.25`:
-- **Small warm prefix (`copier-org__copier-2646`, Turn 2):** `cacheWarm = true`, `estimatedPrefixTokens = 2,003`. Staying on `gemini-2.5-flash` (`$0.30/M` in, `$2.50/M` out) was estimated at **`$0.00165`**, while switching to `nvidia/nemotron-3-ultra-550b-a55b:free` (`$0.15/M` in, `$0.60/M` out list) was **`$0.000736`**. Because `$0.000736 < $0.00165`, the switch was cheaper and allowed (`switched: true`).
-- **Large warm prefix (50,000 tokens, `tests/router.test.mjs`):** Switching from warm Tier 2 (`nemotron`, `$0.000495` stay) to Tier 3 (`gemini-2.5-flash`, `$0.02025` cold-start write + output) costs more (`$0.02025 >= $0.000495`), so `evaluatePolicy()` blocks it (`no_switch_warm_cache_penalty`).
+In `src/economics.ts`, `estimateStayAndSwitch()` prices staying warm at `cachedReadMultiplier: 0.25` vs. switching at `cacheWriteMultiplier: 1.25`, with `EXPECTED_OUTPUT_TOKENS = 600`. When `cacheWarm` is `false` (after an idle gap `>= 300s`, compaction, or sub-task start), `evaluatePolicy()` (`src/policy.ts`) prefers switching to a cheaper tier (`cold_cache_switch_preferred`).
 
-## 4. Context Integrity: Switches, Compaction, and `delegate_subtask`
-
-- **Model switch:** Conversation messages remain in Pi's `AgentSession`, `turnsSinceLastSwitch` resets to `0`, `lastModelId` updates, and **provider-side prompt prefix cache is lost** on the new model (next call pays `1.25x` cache write).
-- **Compaction (`session_compact`):** Sets `compactedSinceLastCall = true` and increments `compactionCount`; `isCacheWarm()` returns `false` on the next turn, resetting the warm-cache gate.
-- **`delegate_subtask`:** Does **not** bypass safety safeguards—it passes its written spec (`goal`, `paths`, `contextSummary`, `constraints`) through the exact same `engine.suggest()` + `evaluatePolicy()` (including `sensitivePathFloors` and `costCeilingUsdPerTask`), routing `level: "subtask"` with `cacheWarm: false` without disturbing the parent session's warm prefix.
+- **Numerical break-even point (`gemini-2.5-flash` -> `nvidia/nemotron-3-ultra-550b-a55b:free`):**
+  - Stay warm: $(P / 10^6)(0.30 \times 0.25) + (600 / 10^6)(2.50) = 0.075(P / 10^6) + 0.001500$
+  - Switch cold: $(P / 10^6)(0.15 \times 1.25) + (600 / 10^6)(0.60) = 0.1875(P / 10^6) + 0.000360$
+  - Break-even: $0.1125(P^* / 10^6) = 0.001140 \implies \mathbf{P^* = 10,133\text{ prefix tokens}}$. Below `10,133` tokens, switching is cheaper; above `10,133` tokens, staying warm is cheaper.
+- **Written comparison with reported usage (`traces/heldout-best/copier-org__copier-2646__tL7tyNa.jsonl`):**
+  - **Turn 1 (`gemini-2.5-flash` stay):** `stayEstimateUsd = $0.001633` vs. `reportedUsage.billedCostUsd = $0.0006422` (`1,749` uncached in, `47` out). **Drift (`-$0.000991`):** `EXPECTED_OUTPUT_TOKENS` assumes `600` output tokens (`$0.001500`), whereas actual output was `47` tokens (`$0.0001175`), and `cacheRead` was `0`.
+  - **Turn 2 (`switch` at `estimatedPrefixTokens = 1,980 < 10,133`):** `stayEstimateUsd = $0.001648` vs. `switchEstimateUsd = $0.000731`. Because `$0.000731 < $0.001648`, `evaluatePolicy()` allowed `switched: true` to `nvidia/nemotron-3-ultra-550b-a55b:free`. Reported `billedCostUsd` was `$0` (`billedZeroOnFreeTier: true`).
